@@ -2,10 +2,13 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { DEMO_BUSINESS_ID, DEMO_PRODUCT_IDS } from '../src/data/seed.js';
 import {
   listCustomers,
+  listInventoryEvents,
   listOrders,
+  listOrdersBefore,
   listProducts,
   resetDemoStore,
   saveExtraction,
+  updateProductStock,
 } from '../src/repo/index.js';
 import { approveExtraction } from '../src/services/approve.js';
 import { cancelOrder, recordPayment } from '../src/services/orders.js';
@@ -87,6 +90,33 @@ describe('recordPayment / cancelOrder (memory store)', () => {
     }
   });
 
+  it('replays the same paymentId without double-charging', async () => {
+    const approved = await approveCreditSale(2);
+    const paymentId = crypto.randomUUID();
+    const first = await recordPayment({
+      businessId: DEMO_BUSINESS_ID,
+      orderId: approved.orderId,
+      amount: 5_000,
+      method: 'cash',
+      paymentId,
+    });
+    expect(first.ok).toBe(true);
+
+    const second = await recordPayment({
+      businessId: DEMO_BUSINESS_ID,
+      orderId: approved.orderId,
+      amount: 5_000,
+      method: 'cash',
+      paymentId,
+    });
+    expect(second.ok).toBe(true);
+    if (!second.ok) return;
+
+    const order = (await listOrders(DEMO_BUSINESS_ID)).find((o) => o.id === approved.orderId)!;
+    expect(order.amountPaid).toBe(5_000);
+    expect(order.balance).toBe(19_000);
+  });
+
   it('cancels order, restores stock, and rejects double cancel', async () => {
     const productsBefore = await listProducts(DEMO_BUSINESS_ID);
     const chargerBefore = productsBefore.find((p) => p.id === DEMO_PRODUCT_IDS.charger)!;
@@ -121,5 +151,40 @@ describe('recordPayment / cancelOrder (memory store)', () => {
       expect(again.status).toBe(409);
       expect(again.reason).toMatch(/cancelled/i);
     }
+  });
+
+  it('adjusts product stock and records an inventory event', async () => {
+    const before = (await listProducts(DEMO_BUSINESS_ID)).find(
+      (p) => p.id === DEMO_PRODUCT_IDS.charger,
+    )!;
+    const next = await updateProductStock({
+      businessId: DEMO_BUSINESS_ID,
+      productId: DEMO_PRODUCT_IDS.charger,
+      available: before.available + 3,
+    });
+    expect(next?.available).toBe(before.available + 3);
+    const events = await listInventoryEvents(DEMO_BUSINESS_ID, 10);
+    expect(events.some((e) => e.productId === DEMO_PRODUCT_IDS.charger && e.quantity === 3)).toBe(
+      true,
+    );
+  });
+
+  it('lists orders before a cursor', async () => {
+    const approved = await approveCreditSale(1);
+    const page = await listOrders(DEMO_BUSINESS_ID, 200);
+    const anchor = page.find((o) => o.id === approved.orderId)!;
+    const older = await listOrdersBefore(
+      DEMO_BUSINESS_ID,
+      { createdAt: anchor.createdAt, id: anchor.id },
+      50,
+    );
+    expect(older.every((o) => o.id !== anchor.id)).toBe(true);
+    expect(
+      older.every(
+        (o) =>
+          o.createdAt < anchor.createdAt ||
+          (o.createdAt === anchor.createdAt && o.id < anchor.id),
+      ),
+    ).toBe(true);
   });
 });

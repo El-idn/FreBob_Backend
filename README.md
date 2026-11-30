@@ -26,6 +26,8 @@ OpenAPI JSON: `http://localhost:4000/v1/openapi.json`
 
 **Payment / cancel + merge sync:** migrations `007_payment_cancel_rpcs.sql` (`record_payment`, `cancel_order`) and `008_updated_at_sync.sql` (`updated_at` + triggers). Bundle accepts `?since=` for deltas. Smoke: pay then cancel one order on Render after deploy.
 
+**Phase 4:** migration `009_payment_idempotency_stock_rpc.sql` — idempotent `record_payment` (client `paymentId`) + `adjust_product_stock`. Orders list supports `?before=&beforeId=` for load-older. Smoke: retry the same payment id; Load older on Orders.
+
 Without Supabase, send `X-Demo-Mode: 1` and use business id  
 `00000000-0000-4000-8000-000000000001`. In Swagger, click **Authorize**, set `demoMode` to `1`.
 

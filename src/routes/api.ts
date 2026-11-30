@@ -31,6 +31,7 @@ import {
   listInventoryEvents,
   listMemories,
   listOrders,
+  listOrdersBefore,
   listPayments,
   listProducts,
   resetDemoStore,
@@ -420,8 +421,44 @@ apiRouter.get('/businesses/:businessId/customers', requireBusinessAccess, async 
 
 apiRouter.get('/businesses/:businessId/orders', requireBusinessAccess, async (req, res, next) => {
   try {
-    const orders = await listOrders(param(req.params.businessId));
-    res.json({ orders });
+    const businessId = param(req.params.businessId);
+    const beforeCreatedAt =
+      typeof req.query.before === 'string' ? req.query.before.trim() : '';
+    const beforeId =
+      typeof req.query.beforeId === 'string' ? req.query.beforeId.trim() : '';
+    const limitRaw = typeof req.query.limit === 'string' ? Number(req.query.limit) : 50;
+    const limit = Math.min(100, Math.max(1, Number.isFinite(limitRaw) ? limitRaw : 50));
+
+    if (beforeCreatedAt && beforeId) {
+      const orders = await listOrdersBefore(
+        businessId,
+        { createdAt: beforeCreatedAt, id: beforeId },
+        limit,
+      );
+      res.json({
+        orders,
+        nextCursor:
+          orders.length === limit
+            ? {
+                before: orders[orders.length - 1]!.createdAt,
+                beforeId: orders[orders.length - 1]!.id,
+              }
+            : null,
+      });
+      return;
+    }
+
+    const orders = await listOrders(businessId, limit);
+    res.json({
+      orders,
+      nextCursor:
+        orders.length === limit
+          ? {
+              before: orders[orders.length - 1]!.createdAt,
+              beforeId: orders[orders.length - 1]!.id,
+            }
+          : null,
+    });
   } catch (err) {
     next(err);
   }
@@ -467,6 +504,7 @@ apiRouter.post(
       const schema = z.object({
         amount: z.number().positive(),
         method: paymentMethodSchema.optional(),
+        paymentId: z.string().uuid().optional(),
       });
       const parsed = schema.safeParse(req.body);
       if (!parsed.success) {
@@ -478,6 +516,7 @@ apiRouter.post(
         orderId: param(req.params.orderId),
         amount: parsed.data.amount,
         method: parsed.data.method,
+        paymentId: parsed.data.paymentId,
       });
       if (!result.ok) {
         res.status(result.status).json({ error: result.reason });

@@ -142,17 +142,17 @@ export async function updateProductStock(input: {
   available: number;
 }): Promise<Product | null> {
   const available = Math.max(0, Math.floor(input.available));
-  const products = await listProducts(input.businessId);
-  const existing = products.find((p) => p.id === input.productId);
-  if (!existing) return null;
-
-  const previous = existing.available;
-  const product: Product = { ...existing, available };
   const now = new Date().toISOString();
-  const delta = available - previous;
 
   if (storeMode() === 'memory') {
     const db = getMemoryDb();
+    const existing = db.products.find(
+      (p) => p.id === input.productId && p.businessId === input.businessId,
+    );
+    if (!existing) return null;
+    const previous = existing.available;
+    const product: Product = { ...existing, available };
+    const delta = available - previous;
     db.products = db.products.map((p) => (p.id === product.id ? product : p));
     if (delta !== 0) {
       db.inventoryEvents.unshift({
@@ -168,28 +168,34 @@ export async function updateProductStock(input: {
     return product;
   }
 
-  const supabase = getSupabase()!;
-  const { error } = await supabase
-    .from('products')
-    .update({ available: product.available })
-    .eq('id', product.id)
-    .eq('business_id', input.businessId);
-  if (error) throw new Error(error.message);
-
-  if (delta !== 0) {
-    const { error: eventErr } = await supabase.from('inventory_events').insert({
-      id: crypto.randomUUID(),
+  const eventId = crypto.randomUUID();
+  const { data, error } = await getSupabase()!.rpc('adjust_product_stock', {
+    payload: {
       business_id: input.businessId,
-      product_id: product.id,
-      product_name: product.name,
-      event_type: 'restock',
-      quantity: Math.abs(delta),
+      product_id: input.productId,
+      available,
+      event_id: eventId,
       created_at: now,
-    });
-    if (eventErr) throw new Error(eventErr.message);
+    },
+  });
+  if (error) throw new Error(error.message);
+  const result = data as { ok?: boolean; status?: number; reason?: string } | null;
+  if (!result?.ok) {
+    if (result?.status === 404) return null;
+    throw new PersistApproveConflictError(
+      result?.status ?? 500,
+      result?.reason ?? 'Stock update failed',
+    );
   }
 
-  return product;
+  const { data: row, error: fetchErr } = await getSupabase()!
+    .from('products')
+    .select('*')
+    .eq('id', input.productId)
+    .eq('business_id', input.businessId)
+    .maybeSingle();
+  if (fetchErr) throw new Error(fetchErr.message);
+  return row ? mapProduct(row) : null;
 }
 
 export async function listCustomers(
@@ -249,6 +255,42 @@ export async function getOrder(businessId: string, orderId: string): Promise<Ord
     .maybeSingle();
   if (error) throw new Error(error.message);
   return data ? mapOrderRow(data) : null;
+}
+
+/** Older page: orders strictly before (createdAt, id) cursor, newest-first. */
+export async function listOrdersBefore(
+  businessId: string,
+  before: { createdAt: string; id: string },
+  limit = 50,
+): Promise<Order[]> {
+  if (storeMode() === 'memory') {
+    return getMemoryDb()
+      .orders.filter((o) => o.businessId === businessId)
+      .filter(
+        (o) =>
+          o.createdAt < before.createdAt ||
+          (o.createdAt === before.createdAt && o.id < before.id),
+      )
+      .sort((a, b) => {
+        const c = b.createdAt.localeCompare(a.createdAt);
+        return c !== 0 ? c : b.id.localeCompare(a.id);
+      })
+      .slice(0, limit);
+  }
+
+  // PostgREST: (created_at, id) < (before.createdAt, before.id)
+  const { data, error } = await getSupabase()!
+    .from('orders')
+    .select('*, order_items(*)')
+    .eq('business_id', businessId)
+    .or(
+      `created_at.lt.${before.createdAt},and(created_at.eq.${before.createdAt},id.lt.${before.id})`,
+    )
+    .order('created_at', { ascending: false })
+    .order('id', { ascending: false })
+    .limit(limit);
+  if (error) throw new Error(error.message);
+  return (data ?? []).map(mapOrderRow);
 }
 
 export const LIST_MEMORIES_DEFAULT_LIMIT = 200;
@@ -809,6 +851,21 @@ export async function updateOrderPayment(input: {
 }): Promise<void> {
   if (storeMode() === 'memory') {
     const db = getMemoryDb();
+    const existingPay = db.payments.find((p) => p.id === input.payment.id);
+    if (existingPay) {
+      if (
+        existingPay.orderId !== input.payment.orderId ||
+        existingPay.amount !== input.payment.amount ||
+        existingPay.method !== input.payment.method
+      ) {
+        throw new PersistApproveConflictError(
+          409,
+          'Payment id already used with different details',
+        );
+      }
+      // Idempotent replay — money already applied.
+      return;
+    }
     const current = db.orders.find((o) => o.id === input.order.id);
     if (!current) throw new PersistApproveConflictError(404, 'Order not found');
     if (current.orderStatus === 'cancelled') {

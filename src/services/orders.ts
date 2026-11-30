@@ -12,6 +12,8 @@ export async function recordPayment(input: {
   orderId: string;
   amount: number;
   method?: PaymentMethod;
+  /** Client-stable id for idempotent retries. */
+  paymentId?: string;
 }) {
   const order = await getOrder(input.businessId, input.orderId);
   if (!order) return { ok: false as const, status: 404, reason: 'Order not found' };
@@ -21,26 +23,24 @@ export async function recordPayment(input: {
   if (input.amount <= 0) {
     return { ok: false as const, status: 400, reason: 'Enter a payment amount' };
   }
-  if (order.balance <= 0) {
-    return { ok: false as const, status: 409, reason: 'Order is already paid' };
-  }
-  if (input.amount > order.balance + 1e-9) {
-    return { ok: false as const, status: 409, reason: 'Payment exceeds remaining balance' };
-  }
 
+  const paymentId = input.paymentId?.trim() || crypto.randomUUID();
+  const method = input.method ?? 'cash';
   const pay = input.amount;
+  const now = new Date().toISOString();
+
+  // Optimistic fields for first apply; replay ignores these and re-reads after persist.
   const amountPaid = order.amountPaid + pay;
   const balance = Math.max(0, order.total - amountPaid);
   const paymentStatus: Order['paymentStatus'] =
     balance <= 0 ? 'paid' : amountPaid > 0 ? 'partially_paid' : 'unpaid';
-  const now = new Date().toISOString();
   const updated: Order = { ...order, amountPaid, balance, paymentStatus };
   const payment = {
-    id: crypto.randomUUID(),
+    id: paymentId,
     businessId: input.businessId,
     orderId: order.id,
     amount: pay,
-    method: input.method ?? 'cash',
+    method,
     createdAt: now,
   };
 
@@ -68,7 +68,8 @@ export async function recordPayment(input: {
     throw err;
   }
 
-  return { ok: true as const, order: updated, payment };
+  const fresh = (await getOrder(input.businessId, input.orderId)) ?? updated;
+  return { ok: true as const, order: fresh, payment };
 }
 
 export async function cancelOrder(input: { businessId: string; orderId: string }) {
