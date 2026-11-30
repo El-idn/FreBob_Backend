@@ -88,15 +88,20 @@ export async function updateBusiness(
   return data ? mapBusiness(data) : null;
 }
 
-export async function listProducts(businessId: string): Promise<Product[]> {
+export async function listProducts(
+  businessId: string,
+  since?: string,
+): Promise<Product[]> {
   if (storeMode() === 'memory') {
     return getMemoryDb().products.filter((p) => p.businessId === businessId);
   }
-  const { data } = await getSupabase()!
+  let query = getSupabase()!
     .from('products')
     .select('*')
     .eq('business_id', businessId)
     .order('name');
+  if (since) query = query.gt('updated_at', since);
+  const { data } = await query;
   return (data ?? []).map(mapProduct);
 }
 
@@ -187,15 +192,20 @@ export async function updateProductStock(input: {
   return product;
 }
 
-export async function listCustomers(businessId: string): Promise<Customer[]> {
+export async function listCustomers(
+  businessId: string,
+  since?: string,
+): Promise<Customer[]> {
   if (storeMode() === 'memory') {
     return getMemoryDb().customers.filter((c) => c.businessId === businessId);
   }
-  const { data } = await getSupabase()!
+  let query = getSupabase()!
     .from('customers')
     .select('*')
     .eq('business_id', businessId)
     .order('name');
+  if (since) query = query.gt('updated_at', since);
+  const { data } = await query;
   return (data ?? []).map(mapCustomer);
 }
 
@@ -205,6 +215,7 @@ export const LIST_ORDERS_DEFAULT_LIMIT = 200;
 export async function listOrders(
   businessId: string,
   limit: number = LIST_ORDERS_DEFAULT_LIMIT,
+  since?: string,
 ): Promise<Order[]> {
   if (storeMode() === 'memory') {
     return getMemoryDb()
@@ -212,12 +223,14 @@ export async function listOrders(
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
       .slice(0, limit);
   }
-  const { data, error } = await getSupabase()!
+  let query = getSupabase()!
     .from('orders')
     .select('*, order_items(*)')
     .eq('business_id', businessId)
     .order('created_at', { ascending: false })
     .limit(limit);
+  if (since) query = query.gt('updated_at', since);
+  const { data, error } = await query;
   if (error) throw new Error(error.message);
   return (data ?? []).map(mapOrderRow);
 }
@@ -243,6 +256,7 @@ export const LIST_MEMORIES_DEFAULT_LIMIT = 200;
 export async function listMemories(
   businessId: string,
   limit: number = LIST_MEMORIES_DEFAULT_LIMIT,
+  since?: string,
 ): Promise<MemoryNote[]> {
   if (storeMode() === 'memory') {
     return getMemoryDb()
@@ -250,12 +264,14 @@ export async function listMemories(
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
       .slice(0, limit);
   }
-  const { data } = await getSupabase()!
+  let query = getSupabase()!
     .from('business_memories')
     .select('*')
     .eq('business_id', businessId)
     .order('created_at', { ascending: false })
     .limit(limit);
+  if (since) query = query.gt('updated_at', since);
+  const { data } = await query;
   return (data ?? []).map(mapMemory);
 }
 
@@ -277,6 +293,7 @@ export async function saveConversation(record: ConversationRecord): Promise<void
 export async function listConversations(
   businessId: string,
   limit = 8,
+  since?: string,
 ): Promise<ConversationRecord[]> {
   if (storeMode() === 'memory') {
     return getMemoryDb()
@@ -284,12 +301,14 @@ export async function listConversations(
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
       .slice(0, limit);
   }
-  const { data, error } = await getSupabase()!
+  let query = getSupabase()!
     .from('conversations')
     .select('*')
     .eq('business_id', businessId)
     .order('created_at', { ascending: false })
     .limit(limit);
+  if (since) query = query.gt('updated_at', since);
+  const { data, error } = await query;
   if (error) throw new Error(error.message);
   return (data ?? []).map((row) => ({
     id: row.id as string,
@@ -305,6 +324,7 @@ export const LIST_PAYMENTS_DEFAULT_LIMIT = 200;
 export async function listPayments(
   businessId: string,
   limit: number = LIST_PAYMENTS_DEFAULT_LIMIT,
+  since?: string,
 ): Promise<Payment[]> {
   if (storeMode() === 'memory') {
     return getMemoryDb()
@@ -312,12 +332,14 @@ export async function listPayments(
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
       .slice(0, limit);
   }
-  const { data, error } = await getSupabase()!
+  let query = getSupabase()!
     .from('payments')
     .select('*')
     .eq('business_id', businessId)
     .order('created_at', { ascending: false })
     .limit(limit);
+  if (since) query = query.gt('updated_at', since);
+  const { data, error } = await query;
   if (error) throw new Error(error.message);
   return (data ?? []).map(mapPayment);
 }
@@ -325,6 +347,7 @@ export async function listPayments(
 export async function listInventoryEvents(
   businessId: string,
   limit = 40,
+  since?: string,
 ): Promise<InventoryEvent[]> {
   if (storeMode() === 'memory') {
     return getMemoryDb()
@@ -332,12 +355,14 @@ export async function listInventoryEvents(
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
       .slice(0, limit);
   }
-  const { data, error } = await getSupabase()!
+  let query = getSupabase()!
     .from('inventory_events')
     .select('*')
     .eq('business_id', businessId)
     .order('created_at', { ascending: false })
     .limit(limit);
+  if (since) query = query.gt('updated_at', since);
+  const { data, error } = await query;
   if (error) throw new Error(error.message);
   return (data ?? []).map(mapInventoryEvent);
 }
@@ -784,6 +809,17 @@ export async function updateOrderPayment(input: {
 }): Promise<void> {
   if (storeMode() === 'memory') {
     const db = getMemoryDb();
+    const current = db.orders.find((o) => o.id === input.order.id);
+    if (!current) throw new PersistApproveConflictError(404, 'Order not found');
+    if (current.orderStatus === 'cancelled') {
+      throw new PersistApproveConflictError(409, 'Order is cancelled');
+    }
+    if (current.balance <= 0) {
+      throw new PersistApproveConflictError(409, 'Order is already paid');
+    }
+    if (input.payment.amount > current.balance + 1e-9) {
+      throw new PersistApproveConflictError(409, 'Payment exceeds remaining balance');
+    }
     db.orders = db.orders.map((o) => (o.id === input.order.id ? input.order : o));
     db.payments.unshift(input.payment);
     db.customers = db.customers.map((c) =>
@@ -794,38 +830,27 @@ export async function updateOrderPayment(input: {
     db.memories.unshift(input.memory);
     return;
   }
-  const supabase = getSupabase()!;
-  await supabase
-    .from('orders')
-    .update({
-      amount_paid: input.order.amountPaid,
-      balance: input.order.balance,
-      payment_status: input.order.paymentStatus,
-    })
-    .eq('id', input.order.id);
-  await supabase.from('payments').insert({
-    id: input.payment.id,
-    business_id: input.payment.businessId,
-    order_id: input.payment.orderId,
-    amount: input.payment.amount,
-    method: input.payment.method,
+
+  const { data, error } = await getSupabase()!.rpc('record_payment', {
+    payload: {
+      business_id: input.businessId,
+      order_id: input.order.id,
+      payment_id: input.payment.id,
+      amount: input.payment.amount,
+      method: input.payment.method,
+      memory_id: input.memory.id,
+      memory_content: input.memory.content,
+      created_at: input.payment.createdAt,
+    },
   });
-  const customers = await listCustomers(input.businessId);
-  const customer = customers.find((c) => c.id === input.customerId);
-  if (customer) {
-    await supabase
-      .from('customers')
-      .update({ balance_owed: Math.max(0, customer.balanceOwed + input.balanceDelta) })
-      .eq('id', input.customerId);
+  if (error) throw new Error(error.message);
+  const result = data as { ok?: boolean; status?: number; reason?: string } | null;
+  if (!result?.ok) {
+    throw new PersistApproveConflictError(
+      result?.status ?? 500,
+      result?.reason ?? 'Payment failed',
+    );
   }
-  await supabase.from('business_memories').insert({
-    id: input.memory.id,
-    business_id: input.memory.businessId,
-    kind: input.memory.kind,
-    content: input.memory.content,
-    trust_level: input.memory.trustLevel,
-    order_id: input.memory.orderId ?? null,
-  });
 }
 
 export async function cancelOrderInStore(input: {
@@ -835,9 +860,15 @@ export async function cancelOrderInStore(input: {
   memory: MemoryNote;
   productUpdates?: Product[];
   inventoryEvents?: InventoryEvent[];
+  previousStatus?: Order['orderStatus'];
 }): Promise<void> {
   if (storeMode() === 'memory') {
     const db = getMemoryDb();
+    const current = db.orders.find((o) => o.id === input.order.id);
+    if (!current) throw new PersistApproveConflictError(404, 'Order not found');
+    if (current.orderStatus === 'cancelled') {
+      throw new PersistApproveConflictError(409, 'Already cancelled');
+    }
     db.orders = db.orders.map((o) => (o.id === input.order.id ? input.order : o));
     db.customers = db.customers.map((c) =>
       c.id === input.customerId
@@ -855,51 +886,25 @@ export async function cancelOrderInStore(input: {
     db.memories.unshift(input.memory);
     return;
   }
-  const supabase = getSupabase()!;
-  await supabase
-    .from('orders')
-    .update({ order_status: 'cancelled' })
-    .eq('id', input.order.id);
-  const customers = await listCustomers(input.order.businessId);
-  const customer = customers.find((c) => c.id === input.customerId);
-  if (customer) {
-    await supabase
-      .from('customers')
-      .update({
-        balance_owed: Math.max(0, customer.balanceOwed - input.releasedBalance),
-      })
-      .eq('id', input.customerId);
-  }
-  if (input.productUpdates?.length) {
-    for (const p of input.productUpdates) {
-      await supabase
-        .from('products')
-        .update({ available: p.available, reserved: p.reserved })
-        .eq('id', p.id);
-    }
-  }
-  if (input.inventoryEvents?.length) {
-    await supabase.from('inventory_events').insert(
-      input.inventoryEvents.map((e) => ({
-        id: e.id,
-        business_id: e.businessId,
-        product_id: e.productId ?? null,
-        product_name: e.productName,
-        event_type: e.eventType,
-        quantity: e.quantity,
-        order_id: e.orderId ?? null,
-        created_at: e.createdAt,
-      })),
+
+  const { data, error } = await getSupabase()!.rpc('cancel_order', {
+    payload: {
+      business_id: input.order.businessId,
+      order_id: input.order.id,
+      memory_id: input.memory.id,
+      memory_content: input.memory.content,
+      created_at: input.memory.createdAt,
+      previous_status: input.previousStatus ?? undefined,
+    },
+  });
+  if (error) throw new Error(error.message);
+  const result = data as { ok?: boolean; status?: number; reason?: string } | null;
+  if (!result?.ok) {
+    throw new PersistApproveConflictError(
+      result?.status ?? 500,
+      result?.reason ?? 'Cancel failed',
     );
   }
-  await supabase.from('business_memories').insert({
-    id: input.memory.id,
-    business_id: input.memory.businessId,
-    kind: input.memory.kind,
-    content: input.memory.content,
-    trust_level: input.memory.trustLevel,
-    order_id: input.memory.orderId ?? null,
-  });
 }
 
 export async function userBelongsToBusiness(

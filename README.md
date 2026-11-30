@@ -24,6 +24,8 @@ OpenAPI JSON: `http://localhost:4000/v1/openapi.json`
 
 **Approve on free Supabase:** migration `006_approve_extraction_rpc.sql` adds `approve_extraction(jsonb)` (service_role only). Memory Vitest covers claim/stock/double-approve; after deploying API + migration, smoke one real approve against Render (order + stock + extraction `confirmed` in one shot).
 
+**Payment / cancel + merge sync:** migrations `007_payment_cancel_rpcs.sql` (`record_payment`, `cancel_order`) and `008_updated_at_sync.sql` (`updated_at` + triggers). Bundle accepts `?since=` for deltas. Smoke: pay then cancel one order on Render after deploy.
+
 Without Supabase, send `X-Demo-Mode: 1` and use business id  
 `00000000-0000-4000-8000-000000000001`. In Swagger, click **Authorize**, set `demoMode` to `1`.
 

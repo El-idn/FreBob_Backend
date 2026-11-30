@@ -430,15 +430,18 @@ apiRouter.get('/businesses/:businessId/orders', requireBusinessAccess, async (re
 apiRouter.get('/businesses/:businessId/bundle', requireBusinessAccess, async (req, res, next) => {
   try {
     const businessId = param(req.params.businessId);
+    const sinceRaw = typeof req.query.since === 'string' ? req.query.since.trim() : '';
+    const since = sinceRaw && !Number.isNaN(Date.parse(sinceRaw)) ? sinceRaw : undefined;
+    const syncedAt = new Date().toISOString();
     const [products, customers, orders, memories, conversations, payments, inventoryEvents] =
       await Promise.all([
-        listProducts(businessId),
-        listCustomers(businessId),
-        listOrders(businessId, 200),
-        listMemories(businessId, 200),
-        listConversations(businessId, 40),
-        listPayments(businessId, 200),
-        listInventoryEvents(businessId, 40),
+        listProducts(businessId, since),
+        listCustomers(businessId, since),
+        listOrders(businessId, 200, since),
+        listMemories(businessId, 200, since),
+        listConversations(businessId, 40, since),
+        listPayments(businessId, 200, since),
+        listInventoryEvents(businessId, 40, since),
       ]);
     res.json({
       products,
@@ -448,6 +451,8 @@ apiRouter.get('/businesses/:businessId/bundle', requireBusinessAccess, async (re
       conversations,
       payments,
       inventoryEvents,
+      syncedAt,
+      delta: Boolean(since),
     });
   } catch (err) {
     next(err);

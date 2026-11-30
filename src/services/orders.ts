@@ -1,5 +1,6 @@
 import type { Order, PaymentMethod, Product, InventoryEvent } from '../types.js';
 import {
+  PersistApproveConflictError,
   cancelOrderInStore,
   getOrder,
   listProducts,
@@ -20,8 +21,14 @@ export async function recordPayment(input: {
   if (input.amount <= 0) {
     return { ok: false as const, status: 400, reason: 'Enter a payment amount' };
   }
+  if (order.balance <= 0) {
+    return { ok: false as const, status: 409, reason: 'Order is already paid' };
+  }
+  if (input.amount > order.balance + 1e-9) {
+    return { ok: false as const, status: 409, reason: 'Payment exceeds remaining balance' };
+  }
 
-  const pay = Math.min(input.amount, order.balance || order.total - order.amountPaid);
+  const pay = input.amount;
   const amountPaid = order.amountPaid + pay;
   const balance = Math.max(0, order.total - amountPaid);
   const paymentStatus: Order['paymentStatus'] =
@@ -37,22 +44,29 @@ export async function recordPayment(input: {
     createdAt: now,
   };
 
-  await updateOrderPayment({
-    businessId: input.businessId,
-    order: updated,
-    payment,
-    customerId: order.customerId,
-    balanceDelta: -pay,
-    memory: {
-      id: crypto.randomUUID(),
+  try {
+    await updateOrderPayment({
       businessId: input.businessId,
-      kind: 'payment',
-      content: `Recorded ₦${pay.toLocaleString('en-NG')} (${payment.method}) on order ${order.id}.`,
-      trustLevel: 'confirmed',
-      orderId: order.id,
-      createdAt: now,
-    },
-  });
+      order: updated,
+      payment,
+      customerId: order.customerId,
+      balanceDelta: -pay,
+      memory: {
+        id: crypto.randomUUID(),
+        businessId: input.businessId,
+        kind: 'payment',
+        content: `Recorded ₦${pay.toLocaleString('en-NG')} (${payment.method}) on order ${order.id}.`,
+        trustLevel: 'confirmed',
+        orderId: order.id,
+        createdAt: now,
+      },
+    });
+  } catch (err) {
+    if (err instanceof PersistApproveConflictError) {
+      return { ok: false as const, status: err.status, reason: err.message };
+    }
+    throw err;
+  }
 
   return { ok: true as const, order: updated, payment };
 }
@@ -108,28 +122,35 @@ export async function cancelOrder(input: { businessId: string; orderId: string }
         });
       }
       productUpdates.push(next);
-      // keep local list in sync for multi-item same product
       const idx = products.findIndex((p) => p.id === product.id);
       if (idx >= 0) products[idx] = next;
     }
   }
 
   const updated = { ...order, orderStatus: 'cancelled' as const };
-  await cancelOrderInStore({
-    order: updated,
-    customerId: order.customerId,
-    releasedBalance: order.balance,
-    productUpdates,
-    inventoryEvents,
-    memory: {
-      id: crypto.randomUUID(),
-      businessId: input.businessId,
-      kind: 'cancellation',
-      content: `Order cancelled (${previousStatus}). Balance ₦${order.balance.toLocaleString('en-NG')} released; stock adjusted.`,
-      trustLevel: 'confirmed',
-      orderId: order.id,
-      createdAt: now,
-    },
-  });
+  try {
+    await cancelOrderInStore({
+      order: updated,
+      customerId: order.customerId,
+      releasedBalance: order.balance,
+      productUpdates,
+      inventoryEvents,
+      previousStatus,
+      memory: {
+        id: crypto.randomUUID(),
+        businessId: input.businessId,
+        kind: 'cancellation',
+        content: `Order cancelled (${previousStatus}). Balance ₦${order.balance.toLocaleString('en-NG')} released; stock adjusted.`,
+        trustLevel: 'confirmed',
+        orderId: order.id,
+        createdAt: now,
+      },
+    });
+  } catch (err) {
+    if (err instanceof PersistApproveConflictError) {
+      return { ok: false as const, status: err.status, reason: err.message };
+    }
+    throw err;
+  }
   return { ok: true as const, order: updated };
 }
