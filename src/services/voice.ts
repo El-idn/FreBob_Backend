@@ -35,7 +35,7 @@ export async function synthesizeSpeech(input: {
     return {
       supported: false,
       reason:
-        'Pidgin voice is not validated for YarnGPT yet. FreBob keeps Pidgin as text-only (PRD).',
+        'Nigerian Pidgin stays text-only. Switch language to English, Yoruba, Hausa, or Igbo for YarnGPT voice.',
       audioBase64: null,
     };
   }

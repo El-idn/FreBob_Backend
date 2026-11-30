@@ -67,6 +67,8 @@ apiRouter.get('/health', (_req, res) => {
       ? `${geminiKey.slice(0, Math.min(4, geminiKey.length))}…(len ${geminiKey.length})`
       : null,
     yarnGptConfigured: yarnGptConfigured(),
+    yarnGptVoiceLanguages: ['en', 'yo', 'ha', 'ig'],
+    yarnGptTextOnlyLanguages: ['pcm'],
     demoBusinessId: DEMO_BUSINESS_ID,
     time: new Date().toISOString(),
   });

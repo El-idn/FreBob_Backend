@@ -32,7 +32,7 @@ OpenAPI JSON: `http://localhost:4000/v1/openapi.json`
 
 **createBusiness RPC:** migration `011_create_business_rpc.sql` — `create_business(jsonb)` atomically creates app user (if needed), business, owner membership, starter products, and optional onboarding notes. Retries return the existing owned business. Smoke: create a business twice with the same auth user; second call should not orphan a second business.
 
-**Phase 6 kickoff:** free-tier product leap starts with demo reliability (wake + Settings API health). YarnGPT is already on `/tts` when `YARNGPT_*` is set; live WhatsApp Business API remains out of scope until funded.
+**Phase 6:** YarnGPT TTS languages advertised on `/v1/health` (`yarnGptVoiceLanguages`, Pidgin text-only). Browser pitches: wake API then open `frebob-web` (`mobile` `npm run wake:demo`). Live WhatsApp Business API remains out of scope until funded.
 
 Without Supabase, send `X-Demo-Mode: 1` and use business id  
 `00000000-0000-4000-8000-000000000001`. In Swagger, click **Authorize**, set `demoMode` to `1`.
