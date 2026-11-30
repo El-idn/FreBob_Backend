@@ -7,6 +7,7 @@ Express + TypeScript API for the FreBob MVP.
 ```bash
 cd server
 cp .env.example .env
+# Fill SUPABASE_*, GEMINI_API_KEY, YARNGPT_API_KEY (never commit .env)
 npm install
 npm run dev
 ```
@@ -16,6 +17,10 @@ Swagger UI: `http://localhost:4000/docs`
 OpenAPI JSON: `http://localhost:4000/v1/openapi.json`
 
 **Env reload:** `tsx watch` does **not** reload `.env`. After changing `GEMINI_API_KEY` (or any env), stop the process and run `npm run dev` again. Use the same `GEMINI_API_KEY` value as Render (`frebob-backend` → Environment). Health returns a redacted `geminiKeyHint` (prefix + length) so you can confirm local matches production without printing the secret.
+
+**Local vs production:** stay on `main`. Secrets live in gitignored `.env` locally and in the Render dashboard for production — not on separate git branches. Point the Expo app with `npm run use:local` / `use:render` in `mobile/`.
+
+**Free Render:** the API spins down after ~15 minutes idle and can take ~1 minute to wake. Prefer `npm run use:local` for daily Ask Bob / extract work so you do not burn free instance hours or wait on cold starts. Before an investor demo, hit `GET /v1/health` once to wake the service. CI runs `npm run typecheck` and `npm test` (memory-store approve tests; no Gemini/Render required).
 
 Without Supabase, send `X-Demo-Mode: 1` and use business id  
 `00000000-0000-4000-8000-000000000001`. In Swagger, click **Authorize**, set `demoMode` to `1`.
@@ -75,13 +80,16 @@ npm run smoke
 
 ## Mobile client
 
-Set in `mobile/.env`:
+From `mobile/`:
 
 ```bash
-EXPO_PUBLIC_API_URL=http://localhost:4000/v1
+npm run use:local    # EXPO_PUBLIC_API_URL=http://localhost:4000/v1
+# or
+npm run use:render   # production Render API
+npx expo start --clear
 ```
 
-or your Render URL ending in `/v1`. Restart Expo after changing. The app sends `X-Demo-Mode: 1` in memory mode.
+The app sends `X-Demo-Mode: 1` in Explore Demo / when appropriate.
 
 ## Auth
 

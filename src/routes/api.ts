@@ -9,6 +9,7 @@ import {
   ttsRequestSchema,
 } from '../schemas.js';
 import { requireAuth, requireBusinessAccess } from '../middleware/auth.js';
+import { aiRateLimit } from '../middleware/aiRateLimit.js';
 import { approveExtraction } from '../services/approve.js';
 import { answerChat, dashboardMetrics } from '../services/chat.js';
 import { getGeminiApiKey, getGeminiModel } from '../services/gemini.js';
@@ -215,7 +216,7 @@ apiRouter.post('/auth/businesses', requireAuth, async (req, res, next) => {
   }
 });
 
-apiRouter.post('/extract', requireBusinessAccess, async (req, res, next) => {
+apiRouter.post('/extract', requireBusinessAccess, aiRateLimit, async (req, res, next) => {
   try {
     const parsed = extractRequestSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -531,7 +532,7 @@ apiRouter.get('/businesses/:businessId/dashboard', requireBusinessAccess, async 
   }
 });
 
-apiRouter.post('/businesses/:businessId/chat', requireBusinessAccess, async (req, res, next) => {
+apiRouter.post('/businesses/:businessId/chat', requireBusinessAccess, aiRateLimit, async (req, res, next) => {
   try {
     const schema = z.object({
       question: z.string().min(1),
@@ -573,7 +574,7 @@ apiRouter.post('/businesses/:businessId/chat', requireBusinessAccess, async (req
   }
 });
 
-apiRouter.post('/tts', requireBusinessAccess, async (req, res, next) => {
+apiRouter.post('/tts', requireBusinessAccess, aiRateLimit, async (req, res, next) => {
   try {
     const parsed = ttsRequestSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -591,7 +592,7 @@ apiRouter.post('/tts', requireBusinessAccess, async (req, res, next) => {
   }
 });
 
-apiRouter.post('/stt', requireBusinessAccess, async (req, res, next) => {
+apiRouter.post('/stt', requireBusinessAccess, aiRateLimit, async (req, res, next) => {
   try {
     const parsed = sttRequestSchema.safeParse(req.body);
     if (!parsed.success) {
