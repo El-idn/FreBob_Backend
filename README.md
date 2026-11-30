@@ -30,6 +30,8 @@ OpenAPI JSON: `http://localhost:4000/v1/openapi.json`
 
 **Phase 5:** migration `010_persist_approved_order_rpc.sql` — `persist_approved_order(jsonb)` for seed/non-extraction writes (service_role only; no extraction claim). Customers and payments lists support `?before=&beforeId=&limit=` like orders; sync bundle caps customers at 200 and keeps local history beyond the window. Smoke (Supabase): run WhatsApp onboarding seed once, confirm orders/payments; Load older on Customers and Load older payments on Reports.
 
+**createBusiness RPC:** migration `011_create_business_rpc.sql` — `create_business(jsonb)` atomically creates app user (if needed), business, owner membership, starter products, and optional onboarding notes. Retries return the existing owned business. Smoke: create a business twice with the same auth user; second call should not orphan a second business.
+
 Without Supabase, send `X-Demo-Mode: 1` and use business id  
 `00000000-0000-4000-8000-000000000001`. In Swagger, click **Authorize**, set `demoMode` to `1`.
 

@@ -179,6 +179,7 @@ apiRouter.post('/auth/businesses', requireAuth, async (req, res, next) => {
       phone: parsed.data.phone,
       currency: parsed.data.currency,
       preferredLanguage: parsed.data.preferredLanguage,
+      inventoryNotes: parsed.data.inventoryNotes,
       starterProducts: (parsed.data.starterProducts ?? []).map((p) => ({
         name: p.name,
         unitPrice: p.unitPrice ?? 10_000,
@@ -186,18 +187,6 @@ apiRouter.post('/auth/businesses', requireAuth, async (req, res, next) => {
         variant: p.variant,
       })),
     });
-
-    if (parsed.data.inventoryNotes?.trim()) {
-      const note = parsed.data.inventoryNotes.trim();
-      const { error } = await getSupabase()!.from('business_memories').insert({
-        id: crypto.randomUUID(),
-        business_id: result.business.id,
-        kind: 'onboarding',
-        content: note,
-        trust_level: 'unconfirmed',
-      });
-      if (error) console.warn('inventory notes memory failed:', error.message);
-    }
 
     // Granting WhatsApp access → seed sample conversations into ops data
     const seedWhatsApp = parsed.data.whatsappAccessEnabled !== false;

@@ -1145,6 +1145,7 @@ export async function createBusinessForAuthUser(input: {
   phone?: string;
   currency?: string;
   preferredLanguage?: string;
+  inventoryNotes?: string;
   starterProducts?: Array<{
     name: string;
     unitPrice: number;
@@ -1156,69 +1157,47 @@ export async function createBusinessForAuthUser(input: {
     throw new Error('Creating a business requires Supabase');
   }
 
-  let user = await getAppUserByAuthId(input.authUserId);
-  if (!user) {
-    user = await bootstrapAppUser({
-      authUserId: input.authUserId,
-      email: '',
-      name: 'FreBob user',
-      preferredLanguage: input.preferredLanguage,
-    });
-  }
-
-  const supabase = getSupabase()!;
-  const businessId = crypto.randomUUID();
-  const { data: bizRow, error: bizErr } = await supabase
-    .from('businesses')
-    .insert({
-      id: businessId,
-      name: input.name,
-      category: input.category ?? null,
-      location: input.location ?? null,
-      phone: input.phone ?? null,
-      currency: input.currency ?? 'NGN',
-      preferred_language: input.preferredLanguage ?? user.preferredLanguage,
-      owner_user_id: user.id,
-    })
-    .select('*')
-    .single();
-  if (bizErr) throw new Error(bizErr.message);
-
-  const { error: memErr } = await supabase.from('business_members').insert({
-    business_id: businessId,
-    user_id: user.id,
-    role: 'owner',
-  });
-  if (memErr) throw new Error(memErr.message);
-
-  const { data: membership, error: memCheckErr } = await supabase
-    .from('business_members')
-    .select('id')
-    .eq('business_id', businessId)
-    .eq('user_id', user.id)
-    .maybeSingle();
-  if (memCheckErr) throw new Error(memCheckErr.message);
-  if (!membership) {
-    throw new Error(
-      'Business membership was not created. Please try again or contact support.',
-    );
-  }
-
-  const business = mapBusiness(bizRow);
-
-  for (const p of input.starterProducts ?? []) {
-    await addProduct({
-      businessId,
+  const existing = await getAppUserByAuthId(input.authUserId);
+  const payload = {
+    auth_user_id: input.authUserId,
+    user_name: existing?.name ?? 'FreBob user',
+    user_email: existing?.email ?? '',
+    preferred_language:
+      input.preferredLanguage ?? existing?.preferredLanguage ?? 'en',
+    business_id: crypto.randomUUID(),
+    name: input.name,
+    category: input.category ?? '',
+    location: input.location ?? '',
+    phone: input.phone ?? '',
+    currency: input.currency ?? 'NGN',
+    inventory_notes: input.inventoryNotes?.trim() || '',
+    starter_products: (input.starterProducts ?? []).map((p) => ({
+      id: crypto.randomUUID(),
       name: p.name,
-      variant: p.variant,
-      unitPrice: p.unitPrice,
+      variant: p.variant ?? '',
+      unit_price: p.unitPrice,
       available: p.available,
-      reserved: 0,
-      lowStockThreshold: 5,
-    });
+      low_stock_threshold: 5,
+    })),
+  };
+
+  const { data, error } = await getSupabase()!.rpc('create_business', { payload });
+  if (error) throw new Error(error.message);
+  const result = data as {
+    ok?: boolean;
+    status?: number;
+    reason?: string;
+    user?: Record<string, unknown>;
+    business?: Record<string, unknown>;
+  } | null;
+  if (!result?.ok || !result.user || !result.business) {
+    throw new Error(result?.reason ?? 'create_business failed');
   }
 
-  return { user, business };
+  return {
+    user: mapAppUser(result.user),
+    business: mapBusiness(result.business),
+  };
 }
 
 export { DEMO_BUSINESS_ID, isDemoBusiness };
