@@ -199,37 +199,63 @@ export async function listCustomers(businessId: string): Promise<Customer[]> {
   return (data ?? []).map(mapCustomer);
 }
 
-export async function listOrders(businessId: string): Promise<Order[]> {
+/** Recent-list default for sync bundle — keeps free-tier payloads bounded. */
+export const LIST_ORDERS_DEFAULT_LIMIT = 200;
+
+export async function listOrders(
+  businessId: string,
+  limit: number = LIST_ORDERS_DEFAULT_LIMIT,
+): Promise<Order[]> {
   if (storeMode() === 'memory') {
     return getMemoryDb()
       .orders.filter((o) => o.businessId === businessId)
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .slice(0, limit);
   }
   const { data, error } = await getSupabase()!
     .from('orders')
     .select('*, order_items(*)')
     .eq('business_id', businessId)
-    .order('created_at', { ascending: false });
+    .order('created_at', { ascending: false })
+    .limit(limit);
   if (error) throw new Error(error.message);
   return (data ?? []).map(mapOrderRow);
 }
 
 export async function getOrder(businessId: string, orderId: string): Promise<Order | null> {
-  const orders = await listOrders(businessId);
-  return orders.find((o) => o.id === orderId) ?? null;
+  if (storeMode() === 'memory') {
+    return (
+      getMemoryDb().orders.find((o) => o.id === orderId && o.businessId === businessId) ?? null
+    );
+  }
+  const { data, error } = await getSupabase()!
+    .from('orders')
+    .select('*, order_items(*)')
+    .eq('business_id', businessId)
+    .eq('id', orderId)
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  return data ? mapOrderRow(data) : null;
 }
 
-export async function listMemories(businessId: string): Promise<MemoryNote[]> {
+export const LIST_MEMORIES_DEFAULT_LIMIT = 200;
+
+export async function listMemories(
+  businessId: string,
+  limit: number = LIST_MEMORIES_DEFAULT_LIMIT,
+): Promise<MemoryNote[]> {
   if (storeMode() === 'memory') {
     return getMemoryDb()
       .memories.filter((m) => m.businessId === businessId)
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .slice(0, limit);
   }
   const { data } = await getSupabase()!
     .from('business_memories')
     .select('*')
     .eq('business_id', businessId)
-    .order('created_at', { ascending: false });
+    .order('created_at', { ascending: false })
+    .limit(limit);
   return (data ?? []).map(mapMemory);
 }
 
@@ -274,17 +300,24 @@ export async function listConversations(
   }));
 }
 
-export async function listPayments(businessId: string): Promise<Payment[]> {
+export const LIST_PAYMENTS_DEFAULT_LIMIT = 200;
+
+export async function listPayments(
+  businessId: string,
+  limit: number = LIST_PAYMENTS_DEFAULT_LIMIT,
+): Promise<Payment[]> {
   if (storeMode() === 'memory') {
     return getMemoryDb()
       .payments.filter((p) => p.businessId === businessId)
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .slice(0, limit);
   }
   const { data, error } = await getSupabase()!
     .from('payments')
     .select('*')
     .eq('business_id', businessId)
-    .order('created_at', { ascending: false });
+    .order('created_at', { ascending: false })
+    .limit(limit);
   if (error) throw new Error(error.message);
   return (data ?? []).map(mapPayment);
 }
@@ -440,7 +473,184 @@ export async function findOrCreateCustomer(
   return customer;
 }
 
+export class PersistApproveConflictError extends Error {
+  status: number;
+  constructor(status: number, reason: string) {
+    super(reason);
+    this.name = 'PersistApproveConflictError';
+    this.status = status;
+  }
+}
+
 export async function persistApprovedOrder(input: {
+  order: Order;
+  payment?: Payment;
+  inventoryEvent?: InventoryEvent;
+  memory: MemoryNote;
+  audit: AuditLog;
+  productUpdate?: Product;
+  customerBalanceDelta: number;
+  customerId: string;
+  /** When set, claim extraction + persist atomically (memory) or via RPC (supabase). */
+  extractionId?: string;
+  correctedFields?: ExtractionRecord['fields'];
+  stockMode?: 'sale' | 'reserve' | null;
+  stockQuantity?: number;
+}): Promise<void> {
+  const {
+    order,
+    payment,
+    inventoryEvent,
+    memory,
+    audit,
+    productUpdate,
+    customerBalanceDelta,
+    customerId,
+    extractionId,
+    correctedFields,
+    stockMode,
+    stockQuantity,
+  } = input;
+
+  if (storeMode() === 'memory') {
+    const db = getMemoryDb();
+    let ext =
+      extractionId != null
+        ? db.extractions.find(
+            (e) => e.id === extractionId && e.businessId === order.businessId,
+          )
+        : undefined;
+    if (extractionId) {
+      if (!ext) throw new PersistApproveConflictError(404, 'Extraction not found');
+      if (ext.status === 'confirmed') {
+        throw new PersistApproveConflictError(409, 'Extraction already approved');
+      }
+      if (ext.status === 'rejected') {
+        throw new PersistApproveConflictError(409, 'Extraction was rejected');
+      }
+    }
+
+    // Stock gate before claim so a shortfall does not leave a confirmed extraction.
+    if (productUpdate && stockMode && (stockQuantity ?? 0) > 0) {
+      const current = db.products.find((p) => p.id === productUpdate.id);
+      if (!current || current.available < (stockQuantity ?? 0)) {
+        throw new PersistApproveConflictError(409, 'Not enough available stock');
+      }
+    }
+
+    if (ext) {
+      ext.status = 'confirmed';
+      ext.reviewedAt = new Date().toISOString();
+      if (correctedFields) ext.fields = correctedFields;
+    }
+
+    if (productUpdate && stockMode && (stockQuantity ?? 0) > 0) {
+      const current = db.products.find((p) => p.id === productUpdate.id)!;
+      current.available -= stockQuantity!;
+      if (stockMode === 'reserve') current.reserved += stockQuantity!;
+    } else if (productUpdate) {
+      db.products = db.products.map((p) => (p.id === productUpdate.id ? productUpdate : p));
+    }
+
+    db.orders.unshift(order);
+    if (payment) db.payments.unshift(payment);
+    if (inventoryEvent) db.inventoryEvents.unshift(inventoryEvent);
+    db.memories.unshift(memory);
+    db.auditLogs.unshift(audit);
+    db.customers = db.customers.map((c) =>
+      c.id === customerId
+        ? { ...c, balanceOwed: c.balanceOwed + customerBalanceDelta }
+        : c,
+    );
+    return;
+  }
+
+  // Supabase: extraction approve goes through atomic RPC.
+  if (extractionId) {
+    const item = order.items[0];
+    if (!item) throw new Error('Approved order requires at least one line item');
+
+    const payload = {
+      business_id: order.businessId,
+      extraction_id: extractionId,
+      customer_id: customerId,
+      customer_name: order.customerName,
+      fields: correctedFields ?? null,
+      quantity: stockQuantity ?? item.quantity,
+      stock_mode: stockMode ?? null,
+      product_id: productUpdate?.id ?? item.productId ?? null,
+      customer_balance_delta: customerBalanceDelta,
+      order: {
+        id: order.id,
+        customer_name: order.customerName,
+        total: order.total,
+        amount_paid: order.amountPaid,
+        balance: order.balance,
+        payment_status: order.paymentStatus,
+        order_status: order.orderStatus,
+        source: order.source,
+        notes: order.notes ?? '',
+        created_at: order.createdAt,
+      },
+      order_item: {
+        id: item.id,
+        product_id: item.productId ?? '',
+        product_name: item.productName,
+        variant: item.variant ?? '',
+        quantity: item.quantity,
+        unit_price: item.unitPrice,
+        line_total: item.lineTotal,
+      },
+      payment: payment
+        ? {
+            id: payment.id,
+            amount: payment.amount,
+            method: payment.method,
+            created_at: payment.createdAt,
+          }
+        : null,
+      inventory_event: inventoryEvent
+        ? {
+            id: inventoryEvent.id,
+            product_name: inventoryEvent.productName,
+            event_type: inventoryEvent.eventType,
+            quantity: inventoryEvent.quantity,
+            created_at: inventoryEvent.createdAt,
+          }
+        : null,
+      memory: {
+        id: memory.id,
+        kind: memory.kind,
+        title: memory.title ?? '',
+        content: memory.content,
+        trust_level: memory.trustLevel,
+        created_at: memory.createdAt,
+      },
+      audit: {
+        id: audit.id,
+        action: audit.action,
+        meta: audit.meta ?? null,
+        created_at: audit.createdAt,
+      },
+    };
+
+    const { data, error } = await getSupabase()!.rpc('approve_extraction', { payload });
+    if (error) throw new Error(error.message);
+    const result = data as { ok?: boolean; status?: number; reason?: string } | null;
+    if (!result?.ok) {
+      throw new PersistApproveConflictError(
+        result?.status ?? 500,
+        result?.reason ?? 'Approve failed',
+      );
+    }
+    return;
+  }
+
+  // Seed / non-extraction persists: sequential inserts (no claim).
+  await persistApprovedOrderSequential(input);
+}
+
+async function persistApprovedOrderSequential(input: {
   order: Order;
   payment?: Payment;
   inventoryEvent?: InventoryEvent;
@@ -460,25 +670,6 @@ export async function persistApprovedOrder(input: {
     customerBalanceDelta,
     customerId,
   } = input;
-
-  if (storeMode() === 'memory') {
-    const db = getMemoryDb();
-    db.orders.unshift(order);
-    if (payment) db.payments.unshift(payment);
-    if (inventoryEvent) db.inventoryEvents.unshift(inventoryEvent);
-    db.memories.unshift(memory);
-    db.auditLogs.unshift(audit);
-    if (productUpdate) {
-      db.products = db.products.map((p) => (p.id === productUpdate.id ? productUpdate : p));
-    }
-    db.customers = db.customers.map((c) =>
-      c.id === customerId
-        ? { ...c, balanceOwed: c.balanceOwed + customerBalanceDelta }
-        : c,
-    );
-    return;
-  }
-
   const supabase = getSupabase()!;
   const { error: orderErr } = await supabase.from('orders').insert({
     id: order.id,
@@ -547,11 +738,17 @@ export async function persistApprovedOrder(input: {
     if (error) throw new Error(error.message);
   }
 
-  const customer = (await listCustomers(order.businessId)).find((c) => c.id === customerId);
-  if (customer) {
+  const { data: custRow } = await supabase
+    .from('customers')
+    .select('balance_owed')
+    .eq('id', customerId)
+    .maybeSingle();
+  if (custRow) {
     const { error } = await supabase
       .from('customers')
-      .update({ balance_owed: customer.balanceOwed + customerBalanceDelta })
+      .update({
+        balance_owed: Number(custRow.balance_owed) + customerBalanceDelta,
+      })
       .eq('id', customerId);
     if (error) throw new Error(error.message);
   }

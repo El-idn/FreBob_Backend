@@ -434,10 +434,10 @@ apiRouter.get('/businesses/:businessId/bundle', requireBusinessAccess, async (re
       await Promise.all([
         listProducts(businessId),
         listCustomers(businessId),
-        listOrders(businessId),
-        listMemories(businessId),
+        listOrders(businessId, 200),
+        listMemories(businessId, 200),
         listConversations(businessId, 40),
-        listPayments(businessId),
+        listPayments(businessId, 200),
         listInventoryEvents(businessId, 40),
       ]);
     res.json({

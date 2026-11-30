@@ -42,10 +42,10 @@ async function buildContextPack(businessId: string) {
   const [business, orders, customers, products, memories, conversations, metrics] =
     await Promise.all([
       getBusiness(businessId),
-      listOrders(businessId),
+      listOrders(businessId, 80),
       listCustomers(businessId),
       listProducts(businessId),
-      listMemories(businessId),
+      listMemories(businessId, 40),
       listConversations(businessId, 8),
       dashboardMetrics(businessId),
     ]);

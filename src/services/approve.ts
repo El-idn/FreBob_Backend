@@ -5,9 +5,9 @@ import {
   findOrCreateCustomer,
   findProductMatch,
   getExtraction,
+  PersistApproveConflictError,
   persistApprovedOrder,
   saveConversation,
-  updateExtractionStatus,
 } from '../repo/index.js';
 
 export type ApproveResult =
@@ -71,14 +71,17 @@ export async function approveExtraction(input: ApproveRequest): Promise<ApproveR
 
   let productUpdate: Product | undefined;
   let inventoryEvent: InventoryEvent | undefined;
+  let stockMode: 'sale' | 'reserve' | null = null;
   if (product) {
     productUpdate = { ...product };
     if (fields.orderStatus === 'reserved') {
       productUpdate.available -= fields.quantity;
       productUpdate.reserved += fields.quantity;
+      stockMode = 'reserve';
       inventoryEvent = makeInv(input.businessId, product, 'reserve', fields, orderId, now);
     } else if (fields.orderStatus === 'confirmed' || fields.orderStatus === 'fulfilled') {
       productUpdate.available -= fields.quantity;
+      stockMode = 'sale';
       inventoryEvent = makeInv(input.businessId, product, 'sale', fields, orderId, now);
     }
   }
@@ -106,22 +109,33 @@ export async function approveExtraction(input: ApproveRequest): Promise<ApproveR
     createdAt: now,
   };
 
-  await persistApprovedOrder({
-    order,
-    payment,
-    inventoryEvent,
-    memory,
-    audit: {
-      id: crypto.randomUUID(),
-      businessId: input.businessId,
-      action: 'extraction.approved',
-      meta: { extractionId: input.extractionId, orderId },
-      createdAt: now,
-    },
-    productUpdate,
-    customerBalanceDelta: fields.balance,
-    customerId: customer.id,
-  });
+  try {
+    await persistApprovedOrder({
+      order,
+      payment,
+      inventoryEvent,
+      memory,
+      audit: {
+        id: crypto.randomUUID(),
+        businessId: input.businessId,
+        action: 'extraction.approved',
+        meta: { extractionId: input.extractionId, orderId },
+        createdAt: now,
+      },
+      productUpdate,
+      customerBalanceDelta: fields.balance,
+      customerId: customer.id,
+      extractionId: input.extractionId,
+      correctedFields: fields,
+      stockMode,
+      stockQuantity: stockMode ? fields.quantity : 0,
+    });
+  } catch (err) {
+    if (err instanceof PersistApproveConflictError) {
+      return { ok: false, status: err.status, reason: err.message };
+    }
+    throw err;
+  }
 
   const sourceText = (input.sourceText?.trim() || existing.sourceText || '').trim();
   if (sourceText) {
@@ -136,8 +150,6 @@ export async function approveExtraction(input: ApproveRequest): Promise<ApproveR
     };
     await saveConversation(conversation);
   }
-
-  await updateExtractionStatus(input.extractionId, 'confirmed', fields, input.businessId);
 
   return { ok: true, orderId, order };
 }

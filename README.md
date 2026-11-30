@@ -22,6 +22,8 @@ OpenAPI JSON: `http://localhost:4000/v1/openapi.json`
 
 **Free Render:** the API spins down after ~15 minutes idle and can take ~1 minute to wake. Prefer `npm run use:local` for daily Ask Bob / extract work so you do not burn free instance hours or wait on cold starts. Before an investor demo, hit `GET /v1/health` once to wake the service. CI runs `npm run typecheck` and `npm test` (memory-store approve tests; no Gemini/Render required).
 
+**Approve on free Supabase:** migration `006_approve_extraction_rpc.sql` adds `approve_extraction(jsonb)` (service_role only). Memory Vitest covers claim/stock/double-approve; after deploying API + migration, smoke one real approve against Render (order + stock + extraction `confirmed` in one shot).
+
 Without Supabase, send `X-Demo-Mode: 1` and use business id  
 `00000000-0000-4000-8000-000000000001`. In Swagger, click **Authorize**, set `demoMode` to `1`.
 

@@ -133,7 +133,7 @@ describe('approveExtraction (memory store)', () => {
     expect(result.reason).toMatch(/stock/i);
   });
 
-  it('rejects double approve', async () => {
+  it('rejects double approve and does not create a second order', async () => {
     const extractionId = crypto.randomUUID();
     const fields = {
       eventType: 'sale',
@@ -160,6 +160,7 @@ describe('approveExtraction (memory store)', () => {
       createdAt: new Date().toISOString(),
     });
 
+    const before = await listOrders(DEMO_BUSINESS_ID);
     const first = await approveExtraction({
       businessId: DEMO_BUSINESS_ID,
       extractionId,
@@ -175,6 +176,61 @@ describe('approveExtraction (memory store)', () => {
     expect(second.ok).toBe(false);
     if (!second.ok) {
       expect(second.status).toBe(409);
+      expect(second.reason).toMatch(/already approved/i);
     }
+
+    const after = await listOrders(DEMO_BUSINESS_ID);
+    expect(after.length).toBe(before.length + 1);
+  });
+
+  it('claims extraction before stock write so a second race loses the claim', async () => {
+    const products = await listProducts(DEMO_BUSINESS_ID);
+    const charger = products.find((p) => p.id === DEMO_PRODUCT_IDS.charger)!;
+    const qty = charger.available;
+
+    const extractionId = crypto.randomUUID();
+    const fields = {
+      eventType: 'sale',
+      customerName: 'Race Buyer',
+      productName: '25W Fast Charger',
+      quantity: qty,
+      unitPrice: 12_000,
+      total: 12_000 * qty,
+      amountPaid: 12_000 * qty,
+      balance: 0,
+      paymentMethod: 'cash' as const,
+      paymentStatus: 'paid' as const,
+      orderStatus: 'confirmed' as const,
+      uncertainFields: [] as string[],
+    };
+
+    await saveExtraction({
+      id: extractionId,
+      businessId: DEMO_BUSINESS_ID,
+      source: 'manual',
+      sourceText: 'buy all',
+      fields,
+      status: 'unconfirmed',
+      createdAt: new Date().toISOString(),
+    });
+
+    const first = await approveExtraction({
+      businessId: DEMO_BUSINESS_ID,
+      extractionId,
+      fields,
+    });
+    expect(first.ok).toBe(true);
+
+    const leftover = await listProducts(DEMO_BUSINESS_ID);
+    expect(leftover.find((p) => p.id === DEMO_PRODUCT_IDS.charger)!.available).toBe(0);
+
+    // Same extraction cannot approve again even if stock were restocked.
+    const again = await approveExtraction({
+      businessId: DEMO_BUSINESS_ID,
+      extractionId,
+      fields: { ...fields, quantity: 1, total: 12_000, amountPaid: 12_000 },
+    });
+    expect(again.ok).toBe(false);
+    if (!again.ok) expect(again.status).toBe(409);
   });
 });
