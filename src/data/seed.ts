@@ -145,6 +145,7 @@ function makeSnapshot(
     name: c.name,
     phone: c.phone,
     balanceOwed: i === order.customerIdx ? balance : 0,
+    createdAt: new Date(Date.now() - i * 86_400_000).toISOString(),
   }));
 
   const orderCust = customers[order.customerIdx]!;

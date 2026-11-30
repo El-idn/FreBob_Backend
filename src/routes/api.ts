@@ -28,11 +28,13 @@ import {
   listBusinessesForAuthUser,
   listConversations,
   listCustomers,
+  listCustomersBefore,
   listInventoryEvents,
   listMemories,
   listOrders,
   listOrdersBefore,
   listPayments,
+  listPaymentsBefore,
   listProducts,
   resetDemoStore,
   resetDemoStoreForCategory,
@@ -412,8 +414,89 @@ apiRouter.patch(
 
 apiRouter.get('/businesses/:businessId/customers', requireBusinessAccess, async (req, res, next) => {
   try {
-    const customers = await listCustomers(param(req.params.businessId));
-    res.json({ customers });
+    const businessId = param(req.params.businessId);
+    const beforeCreatedAt =
+      typeof req.query.before === 'string' ? req.query.before.trim() : '';
+    const beforeId =
+      typeof req.query.beforeId === 'string' ? req.query.beforeId.trim() : '';
+    const limitRaw = typeof req.query.limit === 'string' ? Number(req.query.limit) : 50;
+    const limit = Math.min(100, Math.max(1, Number.isFinite(limitRaw) ? limitRaw : 50));
+
+    if (beforeCreatedAt && beforeId) {
+      const customers = await listCustomersBefore(
+        businessId,
+        { createdAt: beforeCreatedAt, id: beforeId },
+        limit,
+      );
+      res.json({
+        customers,
+        nextCursor:
+          customers.length === limit
+            ? {
+                before: customers[customers.length - 1]!.createdAt,
+                beforeId: customers[customers.length - 1]!.id,
+              }
+            : null,
+      });
+      return;
+    }
+
+    const customers = await listCustomers(businessId, undefined, limit);
+    res.json({
+      customers,
+      nextCursor:
+        customers.length === limit
+          ? {
+              before: customers[customers.length - 1]!.createdAt,
+              beforeId: customers[customers.length - 1]!.id,
+            }
+          : null,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+apiRouter.get('/businesses/:businessId/payments', requireBusinessAccess, async (req, res, next) => {
+  try {
+    const businessId = param(req.params.businessId);
+    const beforeCreatedAt =
+      typeof req.query.before === 'string' ? req.query.before.trim() : '';
+    const beforeId =
+      typeof req.query.beforeId === 'string' ? req.query.beforeId.trim() : '';
+    const limitRaw = typeof req.query.limit === 'string' ? Number(req.query.limit) : 50;
+    const limit = Math.min(100, Math.max(1, Number.isFinite(limitRaw) ? limitRaw : 50));
+
+    if (beforeCreatedAt && beforeId) {
+      const payments = await listPaymentsBefore(
+        businessId,
+        { createdAt: beforeCreatedAt, id: beforeId },
+        limit,
+      );
+      res.json({
+        payments,
+        nextCursor:
+          payments.length === limit
+            ? {
+                before: payments[payments.length - 1]!.createdAt,
+                beforeId: payments[payments.length - 1]!.id,
+              }
+            : null,
+      });
+      return;
+    }
+
+    const payments = await listPayments(businessId, limit);
+    res.json({
+      payments,
+      nextCursor:
+        payments.length === limit
+          ? {
+              before: payments[payments.length - 1]!.createdAt,
+              beforeId: payments[payments.length - 1]!.id,
+            }
+          : null,
+    });
   } catch (err) {
     next(err);
   }
@@ -473,7 +556,7 @@ apiRouter.get('/businesses/:businessId/bundle', requireBusinessAccess, async (re
     const [products, customers, orders, memories, conversations, payments, inventoryEvents] =
       await Promise.all([
         listProducts(businessId, since),
-        listCustomers(businessId, since),
+        listCustomers(businessId, since, 200),
         listOrders(businessId, 200, since),
         listMemories(businessId, 200, since),
         listConversations(businessId, 40, since),

@@ -2,9 +2,12 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { DEMO_BUSINESS_ID, DEMO_PRODUCT_IDS } from '../src/data/seed.js';
 import {
   listCustomers,
+  listCustomersBefore,
   listInventoryEvents,
   listOrders,
   listOrdersBefore,
+  listPayments,
+  listPaymentsBefore,
   listProducts,
   resetDemoStore,
   saveExtraction,
@@ -184,6 +187,53 @@ describe('recordPayment / cancelOrder (memory store)', () => {
         (o) =>
           o.createdAt < anchor.createdAt ||
           (o.createdAt === anchor.createdAt && o.id < anchor.id),
+      ),
+    ).toBe(true);
+  });
+
+  it('lists customers before a cursor', async () => {
+    await approveCreditSale(1);
+    const page = await listCustomers(DEMO_BUSINESS_ID, undefined, 200);
+    expect(page.length).toBeGreaterThan(0);
+    const anchor = page[0]!;
+    const older = await listCustomersBefore(
+      DEMO_BUSINESS_ID,
+      { createdAt: anchor.createdAt, id: anchor.id },
+      50,
+    );
+    expect(older.every((c) => c.id !== anchor.id)).toBe(true);
+    expect(
+      older.every(
+        (c) =>
+          c.createdAt < anchor.createdAt ||
+          (c.createdAt === anchor.createdAt && c.id < anchor.id),
+      ),
+    ).toBe(true);
+  });
+
+  it('lists payments before a cursor', async () => {
+    const approved = await approveCreditSale(1);
+    await recordPayment({
+      businessId: DEMO_BUSINESS_ID,
+      orderId: approved.orderId,
+      amount: 5_000,
+      method: 'transfer',
+      paymentId: crypto.randomUUID(),
+    });
+    const page = await listPayments(DEMO_BUSINESS_ID, 200);
+    expect(page.length).toBeGreaterThan(0);
+    const anchor = page[0]!;
+    const older = await listPaymentsBefore(
+      DEMO_BUSINESS_ID,
+      { createdAt: anchor.createdAt, id: anchor.id },
+      50,
+    );
+    expect(older.every((p) => p.id !== anchor.id)).toBe(true);
+    expect(
+      older.every(
+        (p) =>
+          p.createdAt < anchor.createdAt ||
+          (p.createdAt === anchor.createdAt && p.id < anchor.id),
       ),
     ).toBe(true);
   });

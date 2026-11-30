@@ -198,20 +198,60 @@ export async function updateProductStock(input: {
   return row ? mapProduct(row) : null;
 }
 
+export const LIST_CUSTOMERS_DEFAULT_LIMIT = 200;
+
 export async function listCustomers(
   businessId: string,
   since?: string,
+  limit: number = LIST_CUSTOMERS_DEFAULT_LIMIT,
 ): Promise<Customer[]> {
   if (storeMode() === 'memory') {
-    return getMemoryDb().customers.filter((c) => c.businessId === businessId);
+    return getMemoryDb()
+      .customers.filter((c) => c.businessId === businessId)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .slice(0, limit);
   }
   let query = getSupabase()!
     .from('customers')
     .select('*')
     .eq('business_id', businessId)
-    .order('name');
+    .order('created_at', { ascending: false })
+    .limit(limit);
   if (since) query = query.gt('updated_at', since);
   const { data } = await query;
+  return (data ?? []).map(mapCustomer);
+}
+
+export async function listCustomersBefore(
+  businessId: string,
+  before: { createdAt: string; id: string },
+  limit = 50,
+): Promise<Customer[]> {
+  if (storeMode() === 'memory') {
+    return getMemoryDb()
+      .customers.filter((c) => c.businessId === businessId)
+      .filter(
+        (c) =>
+          c.createdAt < before.createdAt ||
+          (c.createdAt === before.createdAt && c.id < before.id),
+      )
+      .sort((a, b) => {
+        const cmp = b.createdAt.localeCompare(a.createdAt);
+        return cmp !== 0 ? cmp : b.id.localeCompare(a.id);
+      })
+      .slice(0, limit);
+  }
+  const { data, error } = await getSupabase()!
+    .from('customers')
+    .select('*')
+    .eq('business_id', businessId)
+    .or(
+      `created_at.lt.${before.createdAt},and(created_at.eq.${before.createdAt},id.lt.${before.id})`,
+    )
+    .order('created_at', { ascending: false })
+    .order('id', { ascending: false })
+    .limit(limit);
+  if (error) throw new Error(error.message);
   return (data ?? []).map(mapCustomer);
 }
 
@@ -386,6 +426,39 @@ export async function listPayments(
   return (data ?? []).map(mapPayment);
 }
 
+export async function listPaymentsBefore(
+  businessId: string,
+  before: { createdAt: string; id: string },
+  limit = 50,
+): Promise<Payment[]> {
+  if (storeMode() === 'memory') {
+    return getMemoryDb()
+      .payments.filter((p) => p.businessId === businessId)
+      .filter(
+        (p) =>
+          p.createdAt < before.createdAt ||
+          (p.createdAt === before.createdAt && p.id < before.id),
+      )
+      .sort((a, b) => {
+        const cmp = b.createdAt.localeCompare(a.createdAt);
+        return cmp !== 0 ? cmp : b.id.localeCompare(a.id);
+      })
+      .slice(0, limit);
+  }
+  const { data, error } = await getSupabase()!
+    .from('payments')
+    .select('*')
+    .eq('business_id', businessId)
+    .or(
+      `created_at.lt.${before.createdAt},and(created_at.eq.${before.createdAt},id.lt.${before.id})`,
+    )
+    .order('created_at', { ascending: false })
+    .order('id', { ascending: false })
+    .limit(limit);
+  if (error) throw new Error(error.message);
+  return (data ?? []).map(mapPayment);
+}
+
 export async function listInventoryEvents(
   businessId: string,
   limit = 40,
@@ -523,6 +596,7 @@ export async function findOrCreateCustomer(
     name: displayName || 'Walk-in customer',
     phone,
     balanceOwed: 0,
+    createdAt: new Date().toISOString(),
   };
 
   if (storeMode() === 'memory') {
@@ -713,11 +787,11 @@ export async function persistApprovedOrder(input: {
     return;
   }
 
-  // Seed / non-extraction persists: sequential inserts (no claim).
-  await persistApprovedOrderSequential(input);
+  // Seed / non-extraction persists: atomic RPC (no extraction claim).
+  await persistApprovedOrderViaRpc(input);
 }
 
-async function persistApprovedOrderSequential(input: {
+async function persistApprovedOrderViaRpc(input: {
   order: Order;
   payment?: Payment;
   inventoryEvent?: InventoryEvent;
@@ -737,108 +811,90 @@ async function persistApprovedOrderSequential(input: {
     customerBalanceDelta,
     customerId,
   } = input;
-  const supabase = getSupabase()!;
-  const { error: orderErr } = await supabase.from('orders').insert({
-    id: order.id,
-    business_id: order.businessId,
-    customer_id: order.customerId,
-    customer_name: order.customerName,
-    total: order.total,
-    amount_paid: order.amountPaid,
-    balance: order.balance,
-    payment_status: order.paymentStatus,
-    order_status: order.orderStatus,
-    source: order.source,
-    notes: order.notes ?? null,
-    created_at: order.createdAt,
-  });
-  if (orderErr) throw new Error(orderErr.message);
+  const item = order.items[0];
+  if (!item) throw new Error('Approved order requires at least one line item');
 
-  const { error: itemsErr } = await supabase.from('order_items').insert(
-    order.items.map((i) => ({
+  const payload = {
+    business_id: order.businessId,
+    customer_id: customerId,
+    customer_balance_delta: customerBalanceDelta,
+    order: {
+      id: order.id,
+      customer_name: order.customerName,
+      total: order.total,
+      amount_paid: order.amountPaid,
+      balance: order.balance,
+      payment_status: order.paymentStatus,
+      order_status: order.orderStatus,
+      source: order.source,
+      notes: order.notes ?? '',
+      created_at: order.createdAt,
+    },
+    order_item: {
+      id: item.id,
+      product_id: item.productId ?? '',
+      product_name: item.productName,
+      variant: item.variant ?? '',
+      quantity: item.quantity,
+      unit_price: item.unitPrice,
+      line_total: item.lineTotal,
+    },
+    order_items: order.items.map((i) => ({
       id: i.id,
-      order_id: order.id,
-      product_id: i.productId ?? null,
+      product_id: i.productId ?? '',
       product_name: i.productName,
-      variant: i.variant ?? null,
+      variant: i.variant ?? '',
       quantity: i.quantity,
       unit_price: i.unitPrice,
       line_total: i.lineTotal,
     })),
-  );
-  if (itemsErr) throw new Error(itemsErr.message);
+    payment: payment
+      ? {
+          id: payment.id,
+          amount: payment.amount,
+          method: payment.method,
+          created_at: payment.createdAt,
+        }
+      : null,
+    inventory_event: inventoryEvent
+      ? {
+          id: inventoryEvent.id,
+          product_id: inventoryEvent.productId ?? '',
+          product_name: inventoryEvent.productName,
+          event_type: inventoryEvent.eventType,
+          quantity: inventoryEvent.quantity,
+          created_at: inventoryEvent.createdAt,
+        }
+      : null,
+    product_update: productUpdate
+      ? {
+          id: productUpdate.id,
+          available: productUpdate.available,
+          reserved: productUpdate.reserved,
+        }
+      : null,
+    memory: {
+      id: memory.id,
+      kind: memory.kind,
+      title: memory.title ?? '',
+      content: memory.content,
+      trust_level: memory.trustLevel,
+      created_at: memory.createdAt,
+    },
+    audit: {
+      id: audit.id,
+      action: audit.action,
+      meta: audit.meta ?? null,
+      created_at: audit.createdAt,
+    },
+  };
 
-  if (payment) {
-    const { error } = await supabase.from('payments').insert({
-      id: payment.id,
-      business_id: payment.businessId,
-      order_id: payment.orderId,
-      amount: payment.amount,
-      method: payment.method,
-      created_at: payment.createdAt,
-    });
-    if (error) throw new Error(error.message);
+  const { data, error } = await getSupabase()!.rpc('persist_approved_order', { payload });
+  if (error) throw new Error(error.message);
+  const result = data as { ok?: boolean; status?: number; reason?: string } | null;
+  if (!result?.ok) {
+    throw new Error(result?.reason ?? 'persist_approved_order failed');
   }
-
-  if (inventoryEvent) {
-    const { error } = await supabase.from('inventory_events').insert({
-      id: inventoryEvent.id,
-      business_id: inventoryEvent.businessId,
-      product_id: inventoryEvent.productId ?? null,
-      product_name: inventoryEvent.productName,
-      event_type: inventoryEvent.eventType,
-      quantity: inventoryEvent.quantity,
-      order_id: inventoryEvent.orderId ?? null,
-      created_at: inventoryEvent.createdAt,
-    });
-    if (error) throw new Error(error.message);
-  }
-
-  if (productUpdate) {
-    const { error } = await supabase
-      .from('products')
-      .update({
-        available: productUpdate.available,
-        reserved: productUpdate.reserved,
-      })
-      .eq('id', productUpdate.id);
-    if (error) throw new Error(error.message);
-  }
-
-  const { data: custRow } = await supabase
-    .from('customers')
-    .select('balance_owed')
-    .eq('id', customerId)
-    .maybeSingle();
-  if (custRow) {
-    const { error } = await supabase
-      .from('customers')
-      .update({
-        balance_owed: Number(custRow.balance_owed) + customerBalanceDelta,
-      })
-      .eq('id', customerId);
-    if (error) throw new Error(error.message);
-  }
-
-  const { error: memErr } = await supabase.from('business_memories').insert({
-    id: memory.id,
-    business_id: memory.businessId,
-    kind: memory.kind,
-    content: memory.title ? `${memory.title}: ${memory.content}` : memory.content,
-    trust_level: memory.trustLevel,
-    order_id: memory.orderId ?? null,
-    created_at: memory.createdAt,
-  });
-  if (memErr) throw new Error(memErr.message);
-
-  const { error: auditErr } = await supabase.from('audit_logs').insert({
-    id: audit.id,
-    business_id: audit.businessId,
-    action: audit.action,
-    meta: audit.meta ?? null,
-    created_at: audit.createdAt,
-  });
-  if (auditErr) throw new Error(auditErr.message);
 }
 
 export async function updateOrderPayment(input: {
@@ -1211,6 +1267,7 @@ function mapCustomer(row: Record<string, unknown>): Customer {
     name: String(row.name),
     phone: row.phone ? String(row.phone) : undefined,
     balanceOwed: Number(row.balance_owed),
+    createdAt: row.created_at ? String(row.created_at) : new Date(0).toISOString(),
   };
 }
 

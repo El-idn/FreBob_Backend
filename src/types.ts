@@ -40,6 +40,7 @@ export type Customer = {
   name: string;
   phone?: string;
   balanceOwed: number;
+  createdAt: string;
 };
 
 export type OrderItem = {

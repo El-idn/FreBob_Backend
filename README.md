@@ -28,6 +28,8 @@ OpenAPI JSON: `http://localhost:4000/v1/openapi.json`
 
 **Phase 4:** migration `009_payment_idempotency_stock_rpc.sql` — idempotent `record_payment` (client `paymentId`) + `adjust_product_stock`. Orders list supports `?before=&beforeId=` for load-older. Smoke: retry the same payment id; Load older on Orders.
 
+**Phase 5:** migration `010_persist_approved_order_rpc.sql` — `persist_approved_order(jsonb)` for seed/non-extraction writes (service_role only; no extraction claim). Customers and payments lists support `?before=&beforeId=&limit=` like orders; sync bundle caps customers at 200 and keeps local history beyond the window. Smoke (Supabase): run WhatsApp onboarding seed once, confirm orders/payments; Load older on Customers and Load older payments on Reports.
+
 Without Supabase, send `X-Demo-Mode: 1` and use business id  
 `00000000-0000-4000-8000-000000000001`. In Swagger, click **Authorize**, set `demoMode` to `1`.
 
